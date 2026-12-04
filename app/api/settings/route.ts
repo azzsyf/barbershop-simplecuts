@@ -112,6 +112,8 @@ export const DEFAULT_OPERATING_HOURS: Record<
   },
 };
 
+const DEFAULT_PIN = "1234";
+
 export async function GET() {
   try {
     const supabase = getSupabaseClient();
@@ -128,6 +130,7 @@ export async function GET() {
         data: {
           tarif: 15000,
           keterangan: "",
+          adminPin: DEFAULT_PIN,
           operatingHours: DEFAULT_OPERATING_HOURS,
         },
       });
@@ -137,6 +140,7 @@ export async function GET() {
       data: {
         tarif: data.tarif ?? 15000,
         keterangan: data.keterangan || "",
+        adminPin: data.admin_pin || DEFAULT_PIN,
         operatingHours: data.operating_hours || DEFAULT_OPERATING_HOURS,
       },
     });
@@ -157,11 +161,24 @@ export async function POST(request: Request) {
     const keterangan = String(body.keterangan || "").trim();
     const operatingHours = body.operatingHours || DEFAULT_OPERATING_HOURS;
 
+    // Ambil PIN yang ada jika body.adminPin tidak dikirim
+    let adminPin =
+      typeof body.adminPin === "string" ? body.adminPin.trim() : "";
+    if (!adminPin) {
+      const { data: existing } = await supabase
+        .from("settings")
+        .select("admin_pin")
+        .eq("id", 1)
+        .maybeSingle();
+      adminPin = existing?.admin_pin || DEFAULT_PIN;
+    }
+
     const { error } = await supabase.from("settings").upsert(
       {
         id: 1,
         tarif,
         keterangan,
+        admin_pin: adminPin,
         operating_hours: operatingHours,
         updated_at: new Date().toISOString(),
       },

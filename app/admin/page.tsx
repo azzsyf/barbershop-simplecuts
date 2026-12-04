@@ -16,9 +16,12 @@ import {
   X,
   Banknote,
   Clock,
+  KeyRound,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
-const ADMIN_PIN = "1234"; // Ganti dengan PIN admin Anda
+const DEFAULT_ADMIN_PIN = "1234";
 
 const HARI_LIST = [
   { index: 1, name: "Senin" },
@@ -169,6 +172,7 @@ export default function AdminBookingsPage() {
   const [authorized, setAuthorized] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
+  const [currentAdminPin, setCurrentAdminPin] = useState(DEFAULT_ADMIN_PIN);
 
   // Menu aktif: "bookings" | "settings"
   const [activeMenu, setActiveMenu] = useState<"bookings" | "settings">(
@@ -182,7 +186,7 @@ export default function AdminBookingsPage() {
   const [filterDate, setFilterDate] = useState("");
   const [filterStatus, setFilterStatus] = useState("ALL");
 
-  // State Pengaturan Tarif & Jadwal Buka
+  // State Pengaturan Tarif, Keterangan & Jadwal Buka
   const [tarifSetting, setTarifSetting] = useState("15000");
   const [keteranganSetting, setKeteranganSetting] = useState("");
   const [operatingHours, setOperatingHours] = useState<OperatingHoursMap>(
@@ -192,6 +196,13 @@ export default function AdminBookingsPage() {
     {},
   );
   const [savingSettings, setSavingSettings] = useState(false);
+
+  // State Ganti Password / PIN Admin
+  const [oldPinInput, setOldPinInput] = useState("");
+  const [newPinInput, setNewPinInput] = useState("");
+  const [confirmPinInput, setConfirmPinInput] = useState("");
+  const [showPins, setShowPins] = useState(false);
+  const [changingPin, setChangingPin] = useState(false);
 
   useEffect(() => {
     const savedAuth = sessionStorage.getItem("barber_admin_auth");
@@ -227,6 +238,9 @@ export default function AdminBookingsPage() {
       if (json.data) {
         setTarifSetting(String(json.data.tarif ?? 15000));
         setKeteranganSetting(json.data.keterangan || "");
+        if (json.data.adminPin) {
+          setCurrentAdminPin(String(json.data.adminPin));
+        }
         if (json.data.operatingHours) {
           setOperatingHours(json.data.operatingHours);
         }
@@ -237,20 +251,35 @@ export default function AdminBookingsPage() {
   }, []);
 
   useEffect(() => {
+    fetchSettings();
+  }, [fetchSettings]);
+
+  useEffect(() => {
     if (authorized) {
       fetchBookings();
-      fetchSettings();
     }
-  }, [authorized, fetchBookings, fetchSettings]);
+  }, [authorized, fetchBookings]);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput === ADMIN_PIN) {
+    let expectedPin = currentAdminPin;
+    try {
+      const res = await fetch("/api/settings", { cache: "no-store" });
+      const json = await res.json();
+      if (json?.data?.adminPin) {
+        expectedPin = String(json.data.adminPin);
+        setCurrentAdminPin(expectedPin);
+      }
+    } catch {
+      // gunakan currentAdminPin yang sudah dimuat
+    }
+
+    if (pinInput === expectedPin) {
       sessionStorage.setItem("barber_admin_auth", "true");
       setAuthorized(true);
       setPinError("");
     } else {
-      setPinError("PIN salah. Coba lagi.");
+      setPinError("Password / PIN salah. Coba lagi.");
     }
   };
 
@@ -306,7 +335,6 @@ export default function AdminBookingsPage() {
     }
   };
 
-  // Helper Pengaturan Jadwal per Hari
   const toggleDayOpen = (dayIndex: number) => {
     setOperatingHours((prev) => {
       const current = prev[dayIndex] || { label: "Tutup", slots: [] };
@@ -339,7 +367,6 @@ export default function AdminBookingsPage() {
   const handleAddSlot = (dayIndex: number) => {
     const raw = (newSlotInputs[dayIndex] || "").trim();
     if (!raw) return;
-    // Pastikan format HH:MM
     const formatted = raw.slice(0, 5);
     setOperatingHours((prev) => {
       const current = prev[dayIndex] || {
@@ -380,6 +407,7 @@ export default function AdminBookingsPage() {
         body: JSON.stringify({
           tarif: Number(tarifSetting) || 0,
           keterangan: keteranganSetting,
+          adminPin: currentAdminPin,
           operatingHours,
         }),
       });
@@ -393,7 +421,54 @@ export default function AdminBookingsPage() {
     }
   };
 
-  // Halaman Login PIN Admin
+  const handleChangePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (oldPinInput !== currentAdminPin) {
+      alert("Password / PIN lama tidak sesuai.");
+      return;
+    }
+
+    const trimmedNew = newPinInput.trim();
+    if (trimmedNew.length < 4) {
+      alert("Password / PIN baru minimal 4 karakter.");
+      return;
+    }
+
+    if (trimmedNew !== confirmPinInput.trim()) {
+      alert("Konfirmasi password / PIN baru tidak cocok.");
+      return;
+    }
+
+    setChangingPin(true);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tarif: Number(tarifSetting) || 0,
+          keterangan: keteranganSetting,
+          adminPin: trimmedNew,
+          operatingHours,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok)
+        throw new Error(data.error || "Gagal mengganti password admin");
+
+      setCurrentAdminPin(trimmedNew);
+      setOldPinInput("");
+      setNewPinInput("");
+      setConfirmPinInput("");
+      alert("Password / PIN admin berhasil diperbarui!");
+    } catch (err: any) {
+      alert(err.message || "Terjadi kesalahan saat mengganti password admin.");
+    } finally {
+      setChangingPin(false);
+    }
+  };
+
+  // Halaman Login Admin
   if (!authorized) {
     return (
       <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-4">
@@ -407,14 +482,13 @@ export default function AdminBookingsPage() {
           <div className="text-center">
             <h1 className="font-bold text-base">Admin Simple Cuts</h1>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Masukkan PIN untuk mengelola barbershop
+              Masukkan password / PIN untuk mengelola barbershop
             </p>
           </div>
           <div>
             <input
               type="password"
-              inputMode="numeric"
-              placeholder="Masukkan PIN"
+              placeholder="Masukkan Password / PIN"
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
               className="w-full text-center tracking-widest bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-amber-500"
@@ -522,7 +596,7 @@ export default function AdminBookingsPage() {
             }`}
           >
             <Settings className="w-3.5 h-3.5" />
-            Atur Tarif & Jadwal Buka
+            Pengaturan & Keamanan
           </button>
         </div>
       </header>
@@ -693,168 +767,255 @@ export default function AdminBookingsPage() {
             )}
           </>
         ) : (
-          /* MENU PENGATURAN TARIF, KETERANGAN & JADWAL BUKA */
-          <form onSubmit={handleSaveSettings} className="space-y-6">
-            {/* Pengaturan Tarif & Keterangan */}
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center gap-2 border-b border-zinc-800 pb-3">
-                <Banknote className="w-4 h-4 text-amber-400" />
-                <h2 className="font-bold text-sm">
-                  Tarif & Keterangan Layanan
-                </h2>
+          /* MENU PENGATURAN TARIF, KETERANGAN, JADWAL BUKA & GANTI PASSWORD ADMIN */
+          <div className="space-y-6">
+            <form onSubmit={handleSaveSettings} className="space-y-6">
+              {/* Pengaturan Tarif & Keterangan */}
+              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
+                <div className="flex items-center gap-2 border-b border-zinc-800 pb-3">
+                  <Banknote className="w-4 h-4 text-amber-400" />
+                  <h2 className="font-bold text-sm">
+                    Tarif & Keterangan Layanan
+                  </h2>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">
+                      Tarif Cukur (Rp)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1000}
+                      value={tarifSetting}
+                      onChange={(e) => setTarifSetting(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm font-semibold text-amber-400"
+                      required
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs text-zinc-400 mb-1.5">
+                      Keterangan Tarif / Info ke Pelanggan
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Contoh: Sudah termasuk hair tonic & pijat ringan"
+                      value={keteranganSetting}
+                      onChange={(e) => setKeteranganSetting(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Pengaturan Jadwal Buka per Hari */}
+              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-amber-400" />
+                    <h2 className="font-bold text-sm">
+                      Jadwal Buka & Slot Jam per Hari
+                    </h2>
+                  </div>
+                  <span className="text-[11px] text-zinc-400">
+                    Klik tanda × untuk hapus jam
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  {HARI_LIST.map(({ index, name }) => {
+                    const config = operatingHours[index] || {
+                      label: "Libur / Tutup",
+                      slots: [],
+                    };
+                    const isOpen = config.slots.length > 0;
+
+                    return (
+                      <div
+                        key={index}
+                        className="rounded-xl bg-zinc-950/90 border border-zinc-800 p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => toggleDayOpen(index)}
+                              className={`px-3 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                                isOpen
+                                  ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
+                                  : "bg-rose-500/15 border-rose-500/40 text-rose-400"
+                              }`}
+                            >
+                              {isOpen ? "BUKA" : "LIBUR"}
+                            </button>
+                            <span className="font-bold text-sm text-zinc-100">
+                              {name}
+                            </span>
+                          </div>
+
+                          {isOpen && (
+                            <input
+                              type="text"
+                              placeholder="Label jam (mis. 10:00 - 21:00 WIB)"
+                              value={config.label}
+                              onChange={(e) =>
+                                setOperatingHours((prev) => ({
+                                  ...prev,
+                                  [index]: { ...config, label: e.target.value },
+                                }))
+                              }
+                              className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-amber-400 font-medium w-48 focus:outline-none focus:border-amber-500"
+                            />
+                          )}
+                        </div>
+
+                        {isOpen && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {config.slots.map((slot) => (
+                              <span
+                                key={slot}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-xs font-mono text-zinc-200"
+                              >
+                                {slot}
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveSlot(index, slot)}
+                                  className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                                  title="Hapus jam"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+
+                            <div className="inline-flex items-center gap-1">
+                              <input
+                                type="time"
+                                value={newSlotInputs[index] || ""}
+                                onChange={(e) =>
+                                  setNewSlotInputs((prev) => ({
+                                    ...prev,
+                                    [index]: e.target.value,
+                                  }))
+                                }
+                                className="bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-200"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleAddSlot(index)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-400 text-xs font-semibold cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                                Tambah
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-zinc-800 text-zinc-950 font-extrabold text-sm transition cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  {savingSettings ? "Menyimpan..." : "Simpan Pengaturan"}
+                </button>
+              </div>
+            </form>
+
+            {/* Form Ganti Password / PIN Admin */}
+            <form
+              onSubmit={handleChangePin}
+              className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-amber-400" />
+                  <h2 className="font-bold text-sm">
+                    Ganti Password / PIN Admin
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPins((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                >
+                  {showPins ? (
+                    <>
+                      <EyeOff className="w-3.5 h-3.5" /> Sembunyikan
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="w-3.5 h-3.5" /> Tampilkan
+                    </>
+                  )}
+                </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs text-zinc-400 mb-1.5">
-                    Tarif Cukur (Rp)
+                    Password / PIN Lama
                   </label>
                   <input
-                    type="number"
-                    min={0}
-                    step={1000}
-                    value={tarifSetting}
-                    onChange={(e) => setTarifSetting(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm font-semibold text-amber-400"
+                    type={showPins ? "text" : "password"}
+                    placeholder="Password lama"
+                    value={oldPinInput}
+                    onChange={(e) => setOldPinInput(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm text-zinc-100"
                     required
                   />
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-xs text-zinc-400 mb-1.5">
-                    Keterangan Tarif / Info ke Pelanggan
+                    Password / PIN Baru (min. 4 karakter)
                   </label>
                   <input
-                    type="text"
-                    placeholder="Contoh: Sudah termasuk hair tonic & pijat ringan / Promo Jumat berkah"
-                    value={keteranganSetting}
-                    onChange={(e) => setKeteranganSetting(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600"
+                    type={showPins ? "text" : "password"}
+                    placeholder="Password baru"
+                    value={newPinInput}
+                    onChange={(e) => setNewPinInput(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm text-zinc-100"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    Konfirmasi Password / PIN Baru
+                  </label>
+                  <input
+                    type={showPins ? "text" : "password"}
+                    placeholder="Ulangi password baru"
+                    value={confirmPinInput}
+                    onChange={(e) => setConfirmPinInput(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm text-zinc-100"
+                    required
                   />
                 </div>
               </div>
-            </div>
 
-            {/* Pengaturan Jadwal Buka per Hari */}
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-amber-400" />
-                  <h2 className="font-bold text-sm">
-                    Jadwal Buka & Slot Jam per Hari
-                  </h2>
-                </div>
-                <span className="text-[11px] text-zinc-400">
-                  Klik tanda × untuk hapus jam
-                </span>
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  disabled={changingPin}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-400 font-bold text-xs sm:text-sm transition cursor-pointer"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  {changingPin ? "Mengubah..." : "Update Password Admin"}
+                </button>
               </div>
-
-              <div className="space-y-3">
-                {HARI_LIST.map(({ index, name }) => {
-                  const config = operatingHours[index] || {
-                    label: "Libur / Tutup",
-                    slots: [],
-                  };
-                  const isOpen = config.slots.length > 0;
-
-                  return (
-                    <div
-                      key={index}
-                      className="rounded-xl bg-zinc-950/90 border border-zinc-800 p-4 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => toggleDayOpen(index)}
-                            className={`px-3 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                              isOpen
-                                ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
-                                : "bg-rose-500/15 border-rose-500/40 text-rose-400"
-                            }`}
-                          >
-                            {isOpen ? "BUKA" : "LIBUR"}
-                          </button>
-                          <span className="font-bold text-sm text-zinc-100">
-                            {name}
-                          </span>
-                        </div>
-
-                        {isOpen && (
-                          <input
-                            type="text"
-                            placeholder="Label jam (mis. 10:00 - 21:00 WIB)"
-                            value={config.label}
-                            onChange={(e) =>
-                              setOperatingHours((prev) => ({
-                                ...prev,
-                                [index]: { ...config, label: e.target.value },
-                              }))
-                            }
-                            className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-amber-400 font-medium w-48 focus:outline-none focus:border-amber-500"
-                          />
-                        )}
-                      </div>
-
-                      {isOpen && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          {config.slots.map((slot) => (
-                            <span
-                              key={slot}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-xs font-mono text-zinc-200"
-                            >
-                              {slot}
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveSlot(index, slot)}
-                                className="text-zinc-500 hover:text-rose-400 cursor-pointer"
-                                title="Hapus jam"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            </span>
-                          ))}
-
-                          <div className="inline-flex items-center gap-1">
-                            <input
-                              type="time"
-                              value={newSlotInputs[index] || ""}
-                              onChange={(e) =>
-                                setNewSlotInputs((prev) => ({
-                                  ...prev,
-                                  [index]: e.target.value,
-                                }))
-                              }
-                              className="bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-200"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleAddSlot(index)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-400 text-xs font-semibold cursor-pointer"
-                            >
-                              <Plus className="w-3 h-3" />
-                              Tambah
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-zinc-800 text-zinc-950 font-extrabold text-sm transition cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                {savingSettings ? "Menyimpan..." : "Simpan Pengaturan"}
-              </button>
-            </div>
-          </form>
+            </form>
+          </div>
         )}
       </main>
     </div>
