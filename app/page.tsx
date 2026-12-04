@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
+import Toast, { ToastData } from "@/components/Toast";
 import {
   Scissors,
   CheckCircle2,
@@ -202,6 +203,15 @@ export default function BarberBookingPage() {
   const [waUrl, setWaUrl] = useState("");
   const [savedId, setSavedId] = useState("");
 
+  // Toast notification state
+  const [toast, setToast] = useState<ToastData | null>(null);
+  const showToast = useCallback(
+    (type: "success" | "error", message: string) => {
+      setToast({ id: Date.now() + Math.random(), type, message });
+    },
+    [],
+  );
+
   const dayInfo = getDayInfo(date, operatingHours);
 
   useEffect(() => {
@@ -279,8 +289,17 @@ export default function BarberBookingPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !wa || !date || !time || dayInfo.isClosed || isTaken(time))
+    if (
+      !name.trim() ||
+      !wa.trim() ||
+      !date ||
+      !time ||
+      dayInfo.isClosed ||
+      isTaken(time)
+    ) {
+      showToast("error", "Lengkapi data dan pilih slot jam yang tersedia.");
       return;
+    }
 
     setSubmitting(true);
     try {
@@ -288,8 +307,8 @@ export default function BarberBookingPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          nama: name,
-          noWa: wa,
+          nama: name.trim(),
+          noWa: wa.trim(),
           tanggal: date,
           jam: time,
           tarif,
@@ -311,9 +330,13 @@ export default function BarberBookingPage() {
       setWaUrl(link);
       setBookedSlots((prev) => [...prev, { tanggal: date, jam: time }]);
 
+      showToast("success", `Booking berhasil disimpan dengan kode ${id}.`);
       window.open(link, "_blank", "noopener,noreferrer");
     } catch (err: any) {
-      alert(err.message || "Terjadi kesalahan saat menyimpan booking.");
+      showToast(
+        "error",
+        err?.message || "Terjadi kesalahan saat menyimpan booking.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -566,6 +589,9 @@ export default function BarberBookingPage() {
           </form>
         </div>
       </div>
+
+      {/* Komponen Toast */}
+      <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
 }

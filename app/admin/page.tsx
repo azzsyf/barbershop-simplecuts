@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+import Toast, { ToastData } from "@/components/Toast";
 import {
   Scissors,
   RefreshCw,
@@ -181,6 +182,15 @@ export default function AdminBookingsPage() {
   const [pinError, setPinError] = useState("");
   const [currentAdminPin, setCurrentAdminPin] = useState(DEFAULT_ADMIN_PIN);
 
+  // Toast state
+  const [toast, setToast] = useState<ToastData | null>(null);
+  const showToast = useCallback(
+    (type: "success" | "error", message: string) => {
+      setToast({ id: Date.now() + Math.random(), type, message });
+    },
+    [],
+  );
+
   // Menu aktif: "bookings" | "settings"
   const [activeMenu, setActiveMenu] = useState<"bookings" | "settings">(
     "bookings",
@@ -226,18 +236,22 @@ export default function AdminBookingsPage() {
     try {
       const res = await fetch("/api/bookings", { cache: "no-store" });
       const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json?.error || "Gagal memuat data booking");
+      }
       if (json.data) {
         const sorted = [...json.data].sort((a, b) =>
           `${a.tanggal} ${a.jam}`.localeCompare(`${b.tanggal} ${b.jam}`),
         );
         setBookings(sorted);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Gagal memuat data booking:", err);
+      showToast("error", err?.message || "Gagal memuat data antrean.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   const fetchSettings = useCallback(async () => {
     try {
@@ -286,8 +300,10 @@ export default function AdminBookingsPage() {
       sessionStorage.setItem("barber_admin_auth", "true");
       setAuthorized(true);
       setPinError("");
+      showToast("success", "Berhasil masuk ke panel admin.");
     } else {
       setPinError("Password / PIN salah. Coba lagi.");
+      showToast("error", "Password / PIN admin tidak sesuai.");
     }
   };
 
@@ -308,15 +324,18 @@ export default function AdminBookingsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rowIndex, status: newStatus }),
       });
-      if (res.ok) {
-        setBookings((prev) =>
-          prev.map((item) =>
-            item.rowIndex === rowIndex ? { ...item, status: newStatus } : item,
-          ),
-        );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Gagal memperbarui status");
       }
-    } catch {
-      alert("Gagal memperbarui status.");
+      setBookings((prev) =>
+        prev.map((item) =>
+          item.rowIndex === rowIndex ? { ...item, status: newStatus } : item,
+        ),
+      );
+      showToast("success", `Status diubah menjadi ${newStatus}.`);
+    } catch (err: any) {
+      showToast("error", err?.message || "Gagal memperbarui status.");
     } finally {
       setUpdatingRow(null);
     }
@@ -333,11 +352,14 @@ export default function AdminBookingsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rowIndex: item.rowIndex }),
       });
-      if (res.ok) {
-        await fetchBookings();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Gagal menghapus booking");
       }
-    } catch {
-      alert("Gagal menghapus booking.");
+      await fetchBookings();
+      showToast("success", `Booking ${item.nama} (${item.id}) dihapus.`);
+    } catch (err: any) {
+      showToast("error", err?.message || "Gagal menghapus booking.");
     } finally {
       setUpdatingRow(null);
     }
@@ -381,7 +403,10 @@ export default function AdminBookingsPage() {
         label: "10:00 - 21:00 WIB",
         slots: [],
       };
-      if (current.slots.includes(formatted)) return prev;
+      if (current.slots.includes(formatted)) {
+        showToast("error", `Jam ${formatted} sudah tersedia.`);
+        return prev;
+      }
       const updatedSlots = [...current.slots, formatted].sort();
       return {
         ...prev,
@@ -421,9 +446,12 @@ export default function AdminBookingsPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Gagal menyimpan pengaturan");
-      alert("Pengaturan tarif & jadwal buka berhasil disimpan!");
+      showToast("success", "Pengaturan tarif & jadwal buka berhasil disimpan.");
     } catch (err: any) {
-      alert(err.message || "Terjadi kesalahan saat menyimpan pengaturan.");
+      showToast(
+        "error",
+        err?.message || "Terjadi kesalahan saat menyimpan pengaturan.",
+      );
     } finally {
       setSavingSettings(false);
     }
@@ -433,18 +461,18 @@ export default function AdminBookingsPage() {
     e.preventDefault();
 
     if (oldPinInput !== currentAdminPin) {
-      alert("Password / PIN lama tidak sesuai.");
+      showToast("error", "Password / PIN lama tidak sesuai.");
       return;
     }
 
     const trimmedNew = newPinInput.trim();
     if (trimmedNew.length < 4) {
-      alert("Password / PIN baru minimal 4 karakter.");
+      showToast("error", "Password / PIN baru minimal 4 karakter.");
       return;
     }
 
     if (trimmedNew !== confirmPinInput.trim()) {
-      alert("Konfirmasi password / PIN baru tidak cocok.");
+      showToast("error", "Konfirmasi password / PIN baru tidak cocok.");
       return;
     }
 
@@ -468,15 +496,18 @@ export default function AdminBookingsPage() {
       setOldPinInput("");
       setNewPinInput("");
       setConfirmPinInput("");
-      alert("Password / PIN admin berhasil diperbarui!");
+      showToast("success", "Password / PIN admin berhasil diperbarui.");
     } catch (err: any) {
-      alert(err.message || "Terjadi kesalahan saat mengganti password admin.");
+      showToast(
+        "error",
+        err?.message || "Terjadi kesalahan saat mengganti password admin.",
+      );
     } finally {
       setChangingPin(false);
     }
   };
 
-  // Halaman Login Admin (selaras dengan tema Simple Cuts)
+  // Halaman Login Admin
   if (!authorized) {
     return (
       <div className="relative min-h-screen bg-[#0c0c0e] text-stone-100 flex items-center justify-center p-4 overflow-hidden">
@@ -525,6 +556,8 @@ export default function AdminBookingsPage() {
             </button>
           </form>
         </div>
+
+        <Toast toast={toast} onClose={() => setToast(null)} />
       </div>
     );
   }
@@ -1235,6 +1268,9 @@ export default function AdminBookingsPage() {
           Pengaturan
         </button>
       </nav>
+
+      {/* Komponen Toast */}
+      <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
 }
