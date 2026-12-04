@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import Toast, { ToastData } from "@/components/Toast";
+import ConfirmModal from "@/components/ConfirmModal";
 import {
   Scissors,
   RefreshCw,
@@ -181,6 +182,7 @@ export default function AdminBookingsPage() {
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
   const [currentAdminPin, setCurrentAdminPin] = useState(DEFAULT_ADMIN_PIN);
+  const [deleteTarget, setDeleteTarget] = useState<BookingItem | null>(null);
 
   // Toast state
   const [toast, setToast] = useState<ToastData | null>(null);
@@ -341,9 +343,13 @@ export default function AdminBookingsPage() {
     }
   };
 
-  const handleDelete = async (item: BookingItem) => {
-    const ok = confirm(`Hapus booking ${item.nama} (${item.id})?`);
-    if (!ok) return;
+  const handleDelete = (item: BookingItem) => {
+    setDeleteTarget(item);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const item = deleteTarget;
 
     setUpdatingRow(item.rowIndex);
     try {
@@ -356,6 +362,7 @@ export default function AdminBookingsPage() {
       if (!res.ok) {
         throw new Error(data?.error || "Gagal menghapus booking");
       }
+      setDeleteTarget(null);
       await fetchBookings();
       showToast("success", `Booking ${item.nama} (${item.id}) dihapus.`);
     } catch (err: any) {
@@ -1268,6 +1275,22 @@ export default function AdminBookingsPage() {
           Pengaturan
         </button>
       </nav>
+
+      {/* Modal Konfirmasi Hapus */}
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Hapus Data Booking"
+        message={
+          deleteTarget
+            ? `Hapus booking ${deleteTarget.nama} (${deleteTarget.id}) pada ${deleteTarget.tanggal} jam ${deleteTarget.jam} WIB?`
+            : ""
+        }
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        loading={deleteTarget ? updatingRow === deleteTarget.rowIndex : false}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+      />
 
       {/* Komponen Toast */}
       <Toast toast={toast} onClose={() => setToast(null)} />
