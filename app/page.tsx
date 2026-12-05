@@ -14,7 +14,7 @@ import {
   Info,
 } from "lucide-react";
 
-const BARBERSHOP_WA = "6285706978733";
+const BARBERSHOP_WA = "6285854204817";
 const DEFAULT_TARIF = 15000;
 
 type OperatingHoursMap = Record<number, { label: string; slots: string[] }>;
